@@ -48,7 +48,8 @@ enum ReportBuilder {
         let sides = Dictionary(grouping: eps, by: \.sideText).map { "\($0.key) \($0.value.count)" }.sorted()
         w.bullet("By side: " + sides.joined(separator: ", "))
         if let top = topCounts(areas.map(\.region.label), limit: 6) { w.bullet("Most common areas: \(top)") }
-        if let top = topCounts(areas.flatMap { Array($0.feelings) }.map(\.label), limit: 6) { w.bullet("Most common sensations: \(top)") }
+        let episodeFeelings = eps.flatMap { e in Feeling.allCases.filter { f in e.areas.contains { $0.feelings.contains(f) } } }
+        if let top = topCounts(episodeFeelings.map(\.label), limit: 6) { w.bullet("Most common sensations (episodes): \(top)") }
         if let top = topCounts(eps.map(\.trigger).filter { $0 != .unknown }.map(\.label), limit: 4) { w.bullet("Most common triggers: \(top)") }
         let cycleDays = eps.compactMap { data.calc.cycleDay(for: $0.start) }.sorted()
         if !cycleDays.isEmpty { w.bullet("Cycle day of each episode: " + cycleDays.map(String.init).joined(separator: ", ")) }
@@ -71,11 +72,12 @@ enum ReportBuilder {
             w.keepTogether(80)
             let cd = data.calc.cycleDay(for: e.start).map { "  ·  Cycle day \($0)" } ?? ""
             w.text("\(stamp(e.start))  ·  \(e.durationText)  ·  \(e.sideText)\(cd)", font: .systemFont(ofSize: 11, weight: .semibold))
-            for a in e.areas {
-                var parts = [a.feelingsText.isEmpty ? "No sensation chosen" : a.feelingsText, "\(a.intensity)/10", a.pattern.label]
-                if a.startedHere { parts.append("started here") }
-                w.text("\(a.region.label): " + parts.joined(separator: " · "), indent: 12)
+            if !e.regionsText.isEmpty { w.text("Areas (\(e.areas.count)): \(e.regionsText)", indent: 12) }
+            if let a = e.areas.first {
+                w.text("Feels: " + [e.feelingsText.isEmpty ? "No sensation chosen" : e.feelingsText,
+                                    "\(e.maxIntensity)/10", a.pattern.label].joined(separator: " · "), indent: 12)
             }
+            if let s = e.areas.first(where: \.startedHere) { w.text("Started in: \(s.region.label)", indent: 12) }
             if e.trigger != .unknown { w.text("Trigger: \(e.trigger.label)", indent: 12) }
             if !e.otherText.isEmpty { w.text("Other symptoms: \(e.otherText)", indent: 12) }
             let during = data.readings.filter { $0.duringEpisode && $0.date >= e.start.addingTimeInterval(-600) && $0.date <= e.start.addingTimeInterval(3 * 3600) }

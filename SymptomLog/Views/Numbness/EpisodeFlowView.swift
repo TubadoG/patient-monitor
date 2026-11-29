@@ -4,7 +4,11 @@ import SwiftData
 @Observable
 final class EpisodeDraft {
     var regions: [RegionID] = []
-    var details: [String: AreaDetail] = [:]
+    // 1 set of answers applies to every marked area.
+    var feelings: Set<Feeling> = [.numbness]
+    var intensity: Int = 5
+    var pattern: SpreadPattern = .steady
+    var startRegion: RegionID?
     var start = Date.now
     var ongoing = false
     var durationText = ""
@@ -16,7 +20,12 @@ final class EpisodeDraft {
         guard let e = episode else { return }
         let areas = e.areas
         regions = areas.map(\.region)
-        details = Dictionary(uniqueKeysWithValues: areas.map { ($0.region.id, $0) })
+        if let first = areas.first {
+            feelings = areas.reduce(into: Set<Feeling>()) { $0.formUnion($1.feelings) }
+            intensity = areas.map(\.intensity).max() ?? first.intensity
+            pattern = first.pattern
+        }
+        startRegion = areas.first(where: \.startedHere)?.region
         start = e.start
         ongoing = e.ongoing
         if let m = e.durationMinutes { durationText = m == m.rounded() ? String(Int(m)) : String(m) }
@@ -25,20 +34,19 @@ final class EpisodeDraft {
         notes = e.notes
     }
 
-    func detail(for r: RegionID) -> AreaDetail { details[r.id] ?? AreaDetail(region: r) }
-
-    func binding(for r: RegionID) -> Binding<AreaDetail> {
-        Binding(get: { self.detail(for: r) }, set: { self.details[r.id] = $0 })
+    var areas: [AreaDetail] {
+        regions.map {
+            AreaDetail(region: $0, feelings: feelings, intensity: intensity, pattern: pattern,
+                       startedHere: $0 == startRegion)
+        }
     }
-
-    var areas: [AreaDetail] { regions.map(detail(for:)) }
 
     var duration: Double? {
         Double(durationText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
     }
 }
 
-/// 3 steps: mark the body map, describe each area, then add the details.
+/// 2 steps: mark the body map, then answer 1 set of questions for the whole episode.
 struct EpisodeFlowView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -47,7 +55,7 @@ struct EpisodeFlowView: View {
     @State private var draft: EpisodeDraft
     @State private var path: [Step] = []
 
-    enum Step: Hashable { case questions, details }
+    enum Step: Hashable { case details }
 
     init(episode: Episode?) {
         self.episode = episode
@@ -56,23 +64,19 @@ struct EpisodeFlowView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            BodyStep(draft: draft, onNext: { path.append(.questions) })
+            BodyStep(draft: draft, onNext: { path.append(.details) })
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
-                .navigationDestination(for: Step.self) { step in
-                    switch step {
-                    case .questions:
-                        QuestionStep(draft: draft, onNext: { path.append(.details) })
-                    case .details:
-                        DetailStep(draft: draft, isEditing: episode != nil, onSave: save, onDelete: delete)
-                    }
+                .navigationDestination(for: Step.self) { _ in
+                    DetailStep(draft: draft, isEditing: episode != nil, onSave: save, onDelete: delete)
                 }
         }
     }
 
     private func save() {
         let e = episode ?? Episode()
+        if let s = draft.startRegion, !draft.regions.contains(s) { draft.startRegion = nil }
         e.areas = draft.areas
         e.start = draft.start
         e.ongoing = draft.ongoing
@@ -137,7 +141,7 @@ private struct BodyStep: View {
             }
 
             Button(action: onNext) {
-                Text(draft.regions.isEmpty ? "Mark at least 1 area" : "Next: describe \(draft.regions.count) area\(draft.regions.count == 1 ? "" : "s")")
+                Text(draft.regions.isEmpty ? "Mark at least 1 area" : "Next (\(draft.regions.count) area\(draft.regions.count == 1 ? "" : "s") marked)")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
             }
@@ -150,51 +154,7 @@ private struct BodyStep: View {
     }
 }
 
-// MARK: - Step 2: questions for each area
-
-private struct QuestionStep: View {
-    @Bindable var draft: EpisodeDraft
-    let onNext: () -> Void
-
-    var body: some View {
-        Form {
-            ForEach(Array(draft.regions.enumerated()), id: \.element) { index, r in
-                let area = draft.binding(for: r)
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("What does it feel like?").font(.subheadline.weight(.medium))
-                        ChipGrid(selection: area.feelings)
-                    }
-                    VStack(alignment: .leading) {
-                        Text("Strength: \(area.wrappedValue.intensity) of 10").font(.subheadline.weight(.medium))
-                        Slider(value: Binding(get: { Double(area.wrappedValue.intensity) },
-                                              set: { area.wrappedValue.intensity = Int($0) }),
-                               in: 1...10, step: 1) {
-                            Text("Strength")
-                        } minimumValueLabel: { Text("1") } maximumValueLabel: { Text("10") }
-                    }
-                    Picker("Pattern", selection: area.pattern) {
-                        ForEach(SpreadPattern.allCases) { Text($0.label).tag($0) }
-                    }
-                    if draft.regions.count > 1 {
-                        Toggle("It started here first", isOn: area.startedHere)
-                    }
-                } header: {
-                    Text("\(index + 1) of \(draft.regions.count): \(r.label)")
-                        .font(.headline)
-                        .textCase(nil)
-                }
-            }
-        }
-        .navigationTitle("Describe each area")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Next", action: onNext).bold() }
-        }
-    }
-}
-
-// MARK: - Step 3: time, trigger, other symptoms
+// MARK: - Step 2: 1 set of questions for all areas, plus time and trigger
 
 private struct DetailStep: View {
     @Bindable var draft: EpisodeDraft
@@ -207,6 +167,30 @@ private struct DetailStep: View {
 
     var body: some View {
         Form {
+            Section {
+                ChipGrid(selection: $draft.feelings)
+            } header: {
+                Text("What does it feel like?")
+            } footer: {
+                Text("Applies to all \(draft.regions.count) marked area\(draft.regions.count == 1 ? "" : "s").")
+            }
+
+            Section("Strength: \(draft.intensity) of 10") {
+                Slider(value: Binding(get: { Double(draft.intensity) }, set: { draft.intensity = Int($0) }),
+                       in: 1...10, step: 1) {
+                    Text("Strength")
+                } minimumValueLabel: { Text("1") } maximumValueLabel: { Text("10") }
+                Picker("Pattern", selection: $draft.pattern) {
+                    ForEach(SpreadPattern.allCases) { Text($0.label).tag($0) }
+                }
+                if draft.regions.count > 1 {
+                    Picker("Started in", selection: $draft.startRegion) {
+                        Text("Not sure").tag(RegionID?.none)
+                        ForEach(draft.regions) { Text($0.label).tag(RegionID?.some($0)) }
+                    }
+                }
+            }
+
             Section("When") {
                 DatePicker("Started", selection: $draft.start)
                 Toggle("Still happening", isOn: $draft.ongoing)
@@ -239,10 +223,8 @@ private struct DetailStep: View {
                 }
             }
 
-            Section {
+            Section("Other symptoms at the same time") {
                 ChipGrid(selection: $draft.other)
-            } header: {
-                Text("Other symptoms at the same time")
             }
 
             Section("Notes") {
@@ -256,7 +238,7 @@ private struct DetailStep: View {
                 }
             }
         }
-        .navigationTitle("Details")
+        .navigationTitle("Describe it")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Save", action: onSave).bold() }
