@@ -6,9 +6,11 @@ import SwiftData
 ///   -seedDemo YES    fills an empty store with sample data
 ///   -tab N           opens tab N (0 to 3)
 ///   -openEpisode YES opens the new-episode flow
+///   -openBP YES      opens the new BP reading form
 enum DebugSeed {
     static var tab: Int { UserDefaults.standard.integer(forKey: "tab") }
     static var openEpisode: Bool { UserDefaults.standard.bool(forKey: "openEpisode") }
+    static var openBP: Bool { UserDefaults.standard.bool(forKey: "openBP") }
 
     @MainActor
     static func runIfRequested(_ container: ModelContainer) {

@@ -55,23 +55,30 @@ struct SingleChoiceChips<T: CaseIterable & Hashable & Labeled>: View where T.All
     }
 }
 
-struct NumberField: View {
+/// A number row. A tap anywhere on the row puts the cursor in the field.
+struct NumberField<F: Hashable>: View {
     let title: String
     @Binding var text: String
     var unit: String = ""
+    let field: F
+    var focus: FocusState<F?>.Binding
 
     var body: some View {
         HStack {
-            Text(title)
-            Spacer()
+            Text(title).fixedSize()
             TextField("--", text: $text)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
-                .frame(width: 80)
+                .font(.title3.monospacedDigit())
+                .focused(focus, equals: field)
+                .frame(maxWidth: .infinity)
             if !unit.isEmpty {
                 Text(unit).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
             }
         }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .onTapGesture { focus.wrappedValue = field }
     }
 }
 

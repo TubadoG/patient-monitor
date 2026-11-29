@@ -61,6 +61,9 @@ struct BPListView: View {
             }
             .navigationTitle("Blood pressure")
             .sheet(item: $editing) { BPFormView(reading: $0.reading) }
+            #if DEBUG
+            .onAppear { if DebugSeed.openBP && editing == nil { editing = Editing(reading: nil) } }
+            #endif
         }
     }
 }

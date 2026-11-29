@@ -15,6 +15,17 @@ struct BPFormView: View {
     @State private var duringEpisode: Bool
     @State private var note: String
     @State private var confirmDelete = false
+    @FocusState private var focus: Field?
+
+    private enum Field: Hashable { case sys, dia, hr }
+
+    /// True when a reading has all its digits: 3 digits, or 2 digits that start with 3 to 9.
+    private static func isComplete(_ s: String) -> Bool {
+        let d = s.filter(\.isNumber)
+        if d.count >= 3 { return true }
+        if d.count == 2, let f = d.first, ("3"..."9").contains(f) { return true }
+        return false
+    }
 
     init(reading: BPReading?) {
         self.reading = reading
@@ -36,9 +47,11 @@ struct BPFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    NumberField(title: "Systolic (top)", text: $sysText, unit: "mmHg")
-                    NumberField(title: "Diastolic (bottom)", text: $diaText, unit: "mmHg")
-                    NumberField(title: "Heart rate", text: $hrText, unit: "bpm")
+                    NumberField(title: "Systolic (top)", text: $sysText, unit: "mmHg", field: Field.sys, focus: $focus)
+                    NumberField(title: "Diastolic (bottom)", text: $diaText, unit: "mmHg", field: Field.dia, focus: $focus)
+                    NumberField(title: "Heart rate", text: $hrText, unit: "bpm", field: Field.hr, focus: $focus)
+                } footer: {
+                    Text("The cursor moves to the next box when a number is complete.")
                 }
                 Section {
                     DatePicker("Time", selection: $date)
@@ -54,6 +67,23 @@ struct BPFormView: View {
                     Section {
                         Button("Delete reading", role: .destructive) { confirmDelete = true }
                     }
+                }
+            }
+            .onChange(of: sysText) { _, v in if focus == .sys && Self.isComplete(v) { focus = .dia } }
+            .onChange(of: diaText) { _, v in if focus == .dia && Self.isComplete(v) { focus = .hr } }
+            .onChange(of: hrText) { _, v in if focus == .hr && v.filter(\.isNumber).count >= 3 { focus = nil } }
+            .task {
+                guard reading == nil else { return }
+                try? await Task.sleep(for: .milliseconds(450))
+                focus = .sys
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    if focus == .sys || focus == .dia {
+                        Button("Next") { focus = focus == .sys ? .dia : .hr }
+                    }
+                    Button("Done") { focus = nil }.bold()
                 }
             }
             .navigationTitle(reading == nil ? "Blood pressure" : "Edit reading")
