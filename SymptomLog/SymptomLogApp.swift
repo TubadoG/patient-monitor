@@ -6,6 +6,9 @@ struct SymptomLogApp: App {
     let container: ModelContainer
 
     init() {
+        #if DEBUG
+        DebugSeed.initializeCloudKitSchemaIfRequested()
+        #endif
         let schema = Schema([Episode.self, BPReading.self, CycleDay.self])
         do {
             // .automatic syncs to the private iCloud database when the iCloud entitlement is present.

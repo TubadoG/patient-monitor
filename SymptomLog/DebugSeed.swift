@@ -1,16 +1,50 @@
 #if DEBUG
 import Foundation
 import SwiftData
+import CoreData
 
 /// Debug builds only. Launch arguments:
 ///   -seedDemo YES    fills an empty store with sample data
 ///   -tab N           opens tab N (0 to 3)
 ///   -openEpisode YES opens the new-episode flow
 ///   -openBP YES      opens the new BP reading form
+///   -initCloudKitSchema YES  sends the record types to the CloudKit Development environment
 enum DebugSeed {
     static var tab: Int { UserDefaults.standard.integer(forKey: "tab") }
     static var openEpisode: Bool { UserDefaults.standard.bool(forKey: "openEpisode") }
     static var openBP: Bool { UserDefaults.standard.bool(forKey: "openBP") }
+
+    /// Creates the CloudKit Development schema from the SwiftData models.
+    /// Uses a temporary store, so the app's own data is not touched.
+    static func initializeCloudKitSchemaIfRequested() {
+        guard UserDefaults.standard.bool(forKey: "initCloudKitSchema") else { return }
+        guard let model = NSManagedObjectModel.makeManagedObjectModel(for: [Episode.self, BPReading.self, CycleDay.self]) else {
+            print("[SchemaInit] Could not make the managed object model")
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("schema-init.sqlite")
+        let desc = NSPersistentStoreDescription(url: url)
+        desc.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(containerIdentifier: "iCloud.io.bcconsulting.symptomlog")
+        desc.shouldAddStoreAsynchronously = false
+        let container = NSPersistentCloudKitContainer(name: "SchemaInit", managedObjectModel: model)
+        container.persistentStoreDescriptions = [desc]
+        var loadError: Error?
+        container.loadPersistentStores { _, err in loadError = err }
+        if let loadError {
+            print("[SchemaInit] Load failed: \(loadError)")
+            return
+        }
+        do {
+            try container.initializeCloudKitSchema()
+            print("[SchemaInit] Success")
+        } catch {
+            print("[SchemaInit] Failed: \(error)")
+        }
+        if let store = container.persistentStoreCoordinator.persistentStores.first {
+            try? container.persistentStoreCoordinator.remove(store)
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
 
     @MainActor
     static func runIfRequested(_ container: ModelContainer) {
